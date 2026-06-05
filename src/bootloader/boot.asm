@@ -58,9 +58,10 @@ start:
     mov si, msg_loading
     call puts
 
-    ; read drive parameters
+    ; read drive parameters (sectors per track and head count),
+    ; instead of relying on data on formatted disk
     push es
-    move ah, 08h
+    mov ah, 08h
     int 13h
     jc floppy_error
     pop es
@@ -82,14 +83,14 @@ start:
     push ax
 
     ; compute size of root directory = (32 * number_of_entries) / bytes_per_sector
-    mov ax, [bdb_sectors_per_fat]
+    mov ax, [bdb_dir_entries_count]
     shl ax, 5                           ; ax *= 32
     xor dx, dx                          ; dx = 0
     div word [bdb_bytes_per_sector]     ; number of sectors we need to read
 
     test dx, dx                         ; if dx != 0, add 1
     jz .root_dir_after
-    inc ax                              ; division remainder != 1
+    inc ax                              ; division remainder != 0, add 1
                                         ; this means a sector only partially filled with entries
 
 .root_dir_after:
@@ -137,9 +138,65 @@ start:
 
     ; read kernel and process FAT chain
     mov bx, KERNEL_LOAD_SEGMENT
+    mov es, bx
+    mov bx, KERNEL_LOAD_OFFSET
 
+.load_kernel_loop:
 
-    cli
+    ; read next cluster
+    mov ax, [kernel_cluster]
+    ; TODO: remove hardcoded value
+    add ax, 31                          ; first cluster = (kernel_cluster - 2) * sectors_per_cluster + start_sector
+                                        ; start sector = reserved + fats + root_directory_size = 1 + 18 + 14 = 33
+    mov cl, 1
+    mov dl, [ebr_drive_number]
+    call disk_read
+
+    ; can overflow if kernel.bin > 64 kb 
+    add bx, [bdb_bytes_per_sector]
+
+    ; compute location of next cluster
+    mov ax, [kernel_cluster]
+    mov cx, 3
+    mul cx
+    mov cx, 2
+    div cx                              ; ax = index of entry in FAT, dx = cluster mod 2
+
+    mov si, buffer
+    add si, ax
+    mov ax, [ds:si]                     ; read entry from FAT table at index ax
+
+    or dx, dx
+    jz .even
+
+.odd:
+    shr ax, 4
+    jmp .next_cluster_after
+
+.even:
+    and ax, 0x0FFF
+
+.next_cluster_after:
+    cmp ax, 0x0FF8
+    jae .read_finish
+
+    mov [kernel_cluster], ax
+    jmp .load_kernel_loop
+
+.read_finish:
+
+    ; jump to the kernel
+    mov dl, [ebr_drive_number]          ; boot device in dl
+
+    mov ax, KERNEL_LOAD_SEGMENT         ; set segment registers
+    mov ds, ax
+    mov es, ax
+
+    jmp KERNEL_LOAD_SEGMENT:KERNEL_LOAD_OFFSET
+
+    jmp wait_key_and_reboot             ; should never happen
+
+    cli                                 ; disable interrupts`
     hlt
 
 ;
@@ -157,16 +214,14 @@ kernel_not_found_error:
     call puts
     jmp wait_key_and_reboot
 
-ait_key_and_reboot:
+wait_key_and_reboot:
     mov ah, 0
     int 16h                 ; wait for keypress
     jmp 0FFFFh:0            ; jump to beginning of BIOS, should reboot
-     
-    hlt
 
 .halt:
     cli                     ; disable interrupts
-    jmp .halt
+    hlt
 
 ;
 ; Prints a string to the screen
@@ -177,6 +232,7 @@ puts:
     ; save registers we will modify
     push si
     push ax
+    push bx
     
 .loop:
 
@@ -184,13 +240,14 @@ puts:
     or al, al               ; verify if the next character is null?
     jz .done
     
-    mov ah, 0x0e
+    mov ah, 0x0e            ; call BIOS interrupt
+    mov bh, 0
     int 0x10
     
     jmp .loop
 
 .done:
-
+    pop bx
     pop ax
     pop si
     ret
@@ -227,7 +284,7 @@ lba_to_chs:
     shl ah, 6
     or cl, ah                           ; put upper 2 bits of cylinder in CL
 
-    pop dx
+    pop ax
     mov dl, al                          ; restore DL
     pop ax
     ret
