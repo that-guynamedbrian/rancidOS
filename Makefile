@@ -5,7 +5,7 @@ SRC_DIR=src
 BUILD_DIR=build
 TOOLS_DIR=tools
 
-.PHONY: all floppy_image kernel bootloader clean always tools_fat
+.PHONY: all floppy_image kernel stage1 stage2 clean always tools_fat
 
 all: floppy_image tools_fat
 
@@ -24,10 +24,15 @@ $(BUILD_DIR)/main_floppy.img: bootloader kernel
 #
 # Bootloader
 #
-bootloader: $(BUILD_DIR)/bootloader.bin
+stage1: $(BUILD_DIR)/stage1.bin
 
-$(BUILD_DIR)/bootloader.bin: always
-	$(ASM) $(SRC_DIR)/bootloader/boot.asm -f bin -o $@
+$(BUILD_DIR)/stage1.bin: always
+	$(ASM) $(SRC_DIR)/bootloader/stage1/boot.asm -f bin -o $@
+
+stage2: $(BUILD_DIR)/stage2.bin
+	$(ASM) $(SRC_DIR)/bootloader/stage2/boot.asm -f bin -o $@
+
+
 #
 # Kernel
 #

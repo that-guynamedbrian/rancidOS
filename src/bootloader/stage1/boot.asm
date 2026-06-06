@@ -1,5 +1,5 @@
-org 0x7C00
-bits 16
+[org 0x7C00]
+[bits 16]
 
 
 %define ENDL 0x0D, 0x0A 
@@ -311,7 +311,7 @@ disk_read:
     
     mov ah, 02h
     mov di, 3                           ; retry count
-
+    
 .retry:
     pusha                               ; save all registers, don't know what BIOS will modify
     stc                                 ; set carry flag
